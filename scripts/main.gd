@@ -1,5 +1,12 @@
 extends Node3D
 
+const FlightConsole = preload("res://scripts/flight_console.gd")
+@export var launch_menu := false
+static var _next_run := ""
+var _console: FlightConsole
+var _on_title := false
+
+const NurseryShip = preload("res://scripts/nursery_ship.gd")
 const Asteroids = preload("res://scripts/asteroids.gd")
 const Craft = preload("res://scripts/craft.gd")
 const FlightGuidance = preload("res://scripts/flight_guidance.gd")
@@ -26,7 +33,6 @@ const Planet = preload("res://shaders/planet.gdshader")
 const Rings = preload("res://shaders/planet_rings.gdshader")
 const Tunnel = preload("res://shaders/voltage_tunnel.gdshader")
 
-const SECTOR_NAMES := ["CINDER BELT", "EMBER REACH"]
 const SECTOR_SUNS := [Vector3(-0.7, 0.72, 0.44), Vector3(0.64, 0.56, 0.53)]
 const QUALITY := [12, 22, 36]
 const ROCK_COUNT := 1024
@@ -39,11 +45,6 @@ const OBSERVER_EYE := Vector3(0.0, 1.035, -1.64) * Craft.SIZE[1]
 const CHASE_FOV := 58.0
 const WIDE_FOV := 69.0
 const Chapter = Story.Chapter
-
-const CHAPTER_TITLES := [
-	"01     EVACUATION CORRIDOR", "02     THE QUARANTINE LINE", "03     PHOTOID STRIKE",
-	"04     COLLAPSING HARBOR", "05     THE CALDERA LENS", "06     OPEN CORRIDOR", "07     CONVOY SAFE"
-]
 
 var sector := 0
 var transit := Transit.new()
@@ -67,6 +68,7 @@ var _planet_materials: Array[ShaderMaterial] = []
 var _ring_material: ShaderMaterial
 var _effects := Effects.new()
 var _battle := FleetBattle.new()
+var nursery := NurseryShip.new()
 var _sound := Sound.new()
 var _music := GameplayMusic.new()
 var phenomena := Phenomena.new()
@@ -124,8 +126,12 @@ var _overlay: ColorRect
 var _tunnel := ShaderMaterial.new()
 
 func _ready() -> void:
-	_demo = "--demo" in OS.get_cmdline_user_args()
-	var clean := "--clean" in OS.get_cmdline_user_args()
+	var args := OS.get_cmdline_user_args()
+	var start := _next_run
+	_next_run = ""
+	_demo = start == "demo" or (start.is_empty() and "--demo" in args)
+	var clean := start.is_empty() and "--clean" in args
+	_on_title = launch_menu and (start == "home" or (start.is_empty() and not _demo and not clean and "--play" not in args))
 	_showcase = _demo or clean
 	_captions.visible = _show_story and not clean
 	_setup_environment()
@@ -146,11 +152,11 @@ func _ready() -> void:
 	_effects.impacted.connect(_sound.impact)
 	_battle.sound_cue.connect(_sound.battle_cue)
 	add_child(phenomena)
+	add_child(nursery)
 	add_child(_camera)
 	_camera.add_child(_cockpit)
 	_camera.add_child(_deck)
-	_camera.add_child(quarantine)
-	quarantine.position = Vector3(3.4, -0.9, -8.0)
+	add_child(quarantine)
 	gate_waves.advance(0.0)
 	for material in _gate_materials:
 		material.set_shader_parameter("wave_height", gate_waves.texture)
@@ -170,7 +176,31 @@ func _ready() -> void:
 	_update_camera(0.0)
 	fields[sector].update_view(_camera.global_position)
 
+	if launch_menu:
+		var overlay := CanvasLayer.new()
+		overlay.layer = 10
+		add_child(overlay)
+		_console = FlightConsole.new()
+		overlay.add_child(_console)
+		_console.bind(self, _on_title, clean)
+
+func depart(demo: bool, guided: bool) -> void:
+	_on_title = false
+	_demo = demo
+	_aid = guided
+	_showcase = demo
+	_hud.show()
+	_captions.visible = _show_story
+	_dissolve.begin(0.52)
+	_hud.refresh(self, false, 0.0)
+
+func new_run(home: bool) -> void:
+	_next_run = "home" if home else ("demo" if _demo else "fly")
+	get_tree().reload_current_scene()
+
 func _physics_process(delta: float) -> void:
+	if _on_title:
+		return
 	transit.advance(delta)
 	if phenomena.mode != Phenomena.View.FLIGHT:
 		return
@@ -202,6 +232,10 @@ func _physics_process(delta: float) -> void:
 		_cycle_skirmish(delta)
 
 func _process(delta: float) -> void:
+	if _on_title:
+		_update_music(delta)
+		_update_game_grade(delta)
+		return
 	var last_view := phenomena.mode
 	phenomena.advance(delta)
 	if chapter == Chapter.FIND_ROUTE:
@@ -218,6 +252,7 @@ func _process(delta: float) -> void:
 		_deck.hide()
 		_observer.hide()
 	phenomena.update_view(_camera, sector)
+	nursery.follow(self, delta)
 	var local := gate_relative()
 	var available := transit.eligible(local)
 	var gate_sound := 0.0
@@ -237,9 +272,11 @@ func _process(delta: float) -> void:
 		_field_clock = 0.18
 	_update_game_grade(delta)
 	_update_story()
-	_update_hud(available)
+	_hud.refresh(self, available, delta)
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _on_title:
+		return
 	if event is InputEventMouseMotion and (event.button_mask & MOUSE_BUTTON_MASK_RIGHT) != 0:
 		_manual_camera = true
 		_recenter = false
@@ -257,8 +294,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			_camera_distance = minf(110.0, _camera_distance * 1.14)
 	elif event is InputEventKey and event.pressed and not event.echo:
-		if event.physical_keycode in [KEY_A, KEY_D, KEY_Q, KEY_Z, KEY_UP, KEY_DOWN, KEY_C]:
+		if event.physical_keycode in [KEY_A, KEY_D, KEY_Q, KEY_Z, KEY_UP, KEY_DOWN, KEY_C] and chapter != Chapter.FIND_ROUTE:
 			_manual_camera = true
+		if _aid and not _demo and event.physical_keycode in [KEY_W, KEY_S, KEY_A, KEY_D, KEY_UP, KEY_DOWN, KEY_Q, KEY_Z]:
+			player.throttle = clampf(player.speed / 36.0, 0.0, 1.0)
+			_aid = false
 		match event.physical_keycode:
 			KEY_1:
 				_observe(Phenomena.View.PHOTOID)
@@ -271,9 +311,14 @@ func _unhandled_input(event: InputEvent) -> void:
 					phenomena.start(Phenomena.View.FLIGHT)
 					_camera_snap = true
 			KEY_F:
-				transmit_corridor()
+				if not transmit_corridor() and chapter == Chapter.FIND_ROUTE:
+					_hud.toast("请先完成双峰识别" if not scan.confirmed else "污染峰值超限，请选择绕行")
 			KEY_E:
-				request_jump()
+				if not request_jump() and not transit.active and phenomena.mode == Phenomena.View.FLIGHT:
+					if chapter == Chapter.CONTACT:
+						_hud.toast("先接近共用星标")
+					elif chapter != Chapter.RETURNED:
+						_hud.toast("尚未进入虫洞范围，按 G 自动对准")
 			KEY_G:
 				if not transit.active and phenomena.mode == Phenomena.View.FLIGHT and chapter != Chapter.RETURNED:
 					_aid = not _aid
@@ -281,15 +326,20 @@ func _unhandled_input(event: InputEvent) -> void:
 				_tactical = not _tactical
 				_reveal = 0.0
 				_camera_snap = true
+			KEY_TAB:
+				_hud.debug_open = not _hud.debug_open
 			KEY_F2:
 				set_asteroid_mode((_asteroid_mode + 1) % Asteroids.MODE_NAMES.size())
+				_hud.toast(Asteroids.MODE_NAMES[_asteroid_mode])
 			KEY_F3:
 				_quality_index = (_quality_index + 1) % QUALITY.size()
 				_sky.set_shader_parameter("ray_steps", QUALITY[_quality_index])
+				_hud.toast("星云采样  ·  %d 步" % QUALITY[_quality_index])
 			KEY_F4:
 				gate_waves.mode = (gate_waves.mode + 1) % GateWaves.MODES.size()
 				for material in _gate_materials:
 					material.set_shader_parameter("wave_mode", gate_waves.mode)
+				_hud.toast(GateWaves.MODES[gate_waves.mode])
 			KEY_LEFT, KEY_RIGHT:
 				if chapter == Chapter.FIND_ROUTE:
 					scan.select(scan.target + (1 if event.physical_keycode == KEY_RIGHT else -1))
@@ -303,12 +353,16 @@ func _unhandled_input(event: InputEvent) -> void:
 					quarantine.update_map()
 			KEY_F5:
 				set_cinematic_lighting(not _cinematic_lighting)
+				_hud.toast("电影光影" if _cinematic_lighting else "标准光影")
 			KEY_F6:
 				_music.toggle()
+				_hud.toast(_music.readout())
 			KEY_F7:
 				_music.cycle()
+				_hud.toast(_music.readout())
 			KEY_F8:
 				set_visual_version(_visual_version % 5 + 1)
+				_hud.toast("视觉版本  ·  V%d" % _visual_version)
 			KEY_SPACE:
 				if not transit.active and phenomena.mode == Phenomena.View.FLIGHT:
 					_emit_player_trace()
@@ -318,7 +372,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_captions.visible = not _captions.visible
 				_show_story = _captions.visible
 			KEY_R:
-				get_tree().reload_current_scene()
+				new_run(false)
 			KEY_ESCAPE:
 				get_tree().quit()
 
@@ -725,8 +779,12 @@ func _update_camera(delta: float) -> void:
 			look_offset = look_offset.lerp(Vector3(-1.8, 2.9, -29.0), flank)
 		elif chapter == Chapter.RETURNED:
 			home = _reveal * smoothstep(0.0, 6.8, _sector_clock)
-			offset = offset.lerp(Vector3(-19.0, 4.2, 7.0), home)
-			look_offset = look_offset.lerp(Vector3(0.0, 0.85, -2.2), home)
+			if _visual_version >= 5:
+				offset = offset.lerp(Vector3(-24.0, 6.5, 4.0), home)
+				look_offset = look_offset.lerp(Vector3(-8.0, 2.7, -10.0), home)
+			else:
+				offset = offset.lerp(Vector3(-19.0, 4.2, 7.0), home)
+				look_offset = look_offset.lerp(Vector3(0.0, 0.85, -2.2), home)
 	if gate_camera > 0.0 and cockpit_amount <= 0.0:
 		var shoulder := Basis(Vector3.UP, _camera_yaw) * Basis(Vector3.RIGHT, CHASE_PITCH - _camera_pitch)
 		var zoom := _camera_distance / CHASE_DISTANCE
@@ -767,7 +825,7 @@ func _update_camera(delta: float) -> void:
 	_deck.frame(cockpit_amount if _visual_version >= 3 else 0.0, _camera.fov, view_size.aspect())
 	if _deck.visible:
 		var lane := gate_relative()
-		_deck.read_instruments(player.speed, lane.length(), player.throttle, Vector2(-lane.x, lane.y) / Transit.ENTRY_LANE, _head_look)
+		_deck.read_instruments(player.speed, lane.length(), clampf(player.speed / 51.0, 0.0, 1.0) if _aid else player.throttle, Vector2(-lane.x, lane.y) / Transit.ENTRY_LANE, _head_look)
 	if _cockpit.visible:
 		_cockpit.telemetry(player.speed, gate_relative().length(), player.throttle)
 	if cockpit_amount == 0.0:
@@ -882,72 +940,6 @@ func _update_story() -> void:
 		var seconds := phenomena.elapsed if chapter in [Chapter.PHOTOID, Chapter.FOIL] else _chapter_clock
 		_story.select(chapter, seconds, scan.confirmed, _demo and _visual_version >= 5)
 	_captions.display(_story, _deck.visible or _cockpit.visible, not _showcase)
-
-func _update_hud(available: bool) -> void:
-	quarantine.visible = chapter == Chapter.FIND_ROUTE and not _showcase
-	_hud.set_content_visible(not _showcase)
-	_hud.display_spectrum(quarantine.visible, scan.spectrum, scan.confirmed)
-	if _showcase:
-		return
-
-	var location := "%s    /    %s" % [SECTOR_NAMES[sector], CHAPTER_TITLES[chapter]]
-	var title := "THE CALDERA ACCORD"
-	var mission := ""
-	var prompt := ""
-	match chapter:
-		Chapter.DEPARTURE:
-			mission = "Cen He      My brother is on the nursery ship. Watch for its two flashes."
-		Chapter.CONTACT:
-			mission = "Inspector Mi Qi      Harbor readings exceed our limit. Meet at the shared beacon."
-		Chapter.PHOTOID:
-			mission = "Mirror Order      A photoid is inbound to the shared navigation beacon." if phenomena.elapsed < Phenomena.PHOTOID_HIT else "Mi Qi      Our council ordered the strike. The shared beacon is gone."
-		Chapter.FOIL:
-			mission = "Tideward convoy      The old defense mistook the lost beacon for an invasion. The foil is spreading."
-		Chapter.FIND_ROUTE:
-			mission = "Both fleets      Track the Caldera lens to map a clear lane and share the quarantine scan."
-		Chapter.ACCORD:
-			mission = "Corridor agreed      Both fleets hold fire. Lead the convoy back through the wormhole."
-		Chapter.RETURNED:
-			mission = "Mi Qi      Nursery ship, across the gate. All ships accounted for."
-	if transit.active:
-		prompt = "IN TRANSIT      %02d%%" % roundi(transit.progress * 100.0)
-	elif chapter == Chapter.CONTACT:
-		prompt = "APPROACH THE DISPUTED BEACON   /   [ G ] AUTOPILOT"
-	elif chapter == Chapter.RETURNED:
-		prompt = "[ R ]    REPLAY THE CALDERA ACCORD"
-	elif available:
-		prompt = "[ E ]    ENTER WORMHOLE"
-	elif _aid:
-		prompt = "ALIGNING WITH THE WORMHOLE"
-	else:
-		prompt = "WORMHOLE  %d m     [ G ]  AUTOPILOT" % roundi(gate_relative().length())
-	var flight := "KESTREL     %02d m/s    %02d%% thrust" % [roundi(player.speed), roundi(player.throttle * 100.0)]
-	if phenomena.mode != Phenomena.View.FLIGHT:
-		title = Phenomena.TITLES[phenomena.mode]
-		prompt = phenomena.caption()
-		if chapter == Chapter.FIND_ROUTE:
-			var peaks := "collecting %d / %d" % [mini(scan.samples, BeaconScan.SIZE), BeaconScan.SIZE]
-			if not scan.spectrum.is_empty():
-				peaks = "6 Hz %.2f   11 Hz %.2f" % [scan.spectrum[12], scan.spectrum[22]]
-			mission = "[ Left / Right ]  %s    %s    %s" % [
-				BeaconScan.CANDIDATES[scan.target], peaks, "ID CONFIRMED" if scan.confirmed else "UNCONFIRMED"
-			]
-			prompt = "[ F ]  TRANSMIT SHARED SAFE ROUTE" if scan.confirmed and quarantine.clear() else "CONFIRM THE SHIP AND CHOOSE A CLEAR ROUTE"
-			flight = "[ Up / Down ] %s   peak %.2f / limit %.2f   [  /  ] Scan layer %02d" % [
-				"DIRECT" if quarantine.route == 0 else "DETOUR", quarantine.peak, Quarantine.LIMIT, quarantine.layer + 1
-			]
-		elif chapter not in [Chapter.PHOTOID, Chapter.FOIL]:
-			mission = prompt
-			prompt = "[ BACKSPACE ]    RETURN TO FLIGHT"
-	var field := fields[sector]
-	var metrics := "%s    %d asteroids / %d triangles    VOLUME %d steps    %.1f ms    |    %s    |    %s    |    %s    |    VIEW V%d" % [
-		Asteroids.MODE_NAMES[_asteroid_mode], field.total, field.submitted_triangles, QUALITY[_quality_index],
-		1000.0 / maxi(1, Engine.get_frames_per_second()), GateWaves.MODES[gate_waves.mode],
-		"FILM" if _cinematic_lighting else "STANDARD", _music.readout(), _visual_version
-	]
-	if _captions.visible and chapter != Chapter.FIND_ROUTE:
-		mission = ""
-	_hud.display_readouts(location, title, mission, prompt, flight, metrics, _cockpit.visible or _deck.visible, _deck.visible)
 
 func _key(key: Key) -> float:
 	return float(Input.is_physical_key_pressed(key))

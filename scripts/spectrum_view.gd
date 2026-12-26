@@ -1,31 +1,146 @@
-extends Control
+extends "res://scripts/instrument.gd"
 
-const COLD := Color("#86d7fa")
-const LOCKED := Color("#8ef5cc")
-var bins := PackedFloat32Array()
-var confirmed := false
+const Beacon = preload("res://scripts/beacon_scan.gd")
+const Cloud = preload("res://scripts/quarantine.gd")
+const W := 330.0
+const H := 376.0
+var receiver: Beacon
+var cloud: Cloud
+var clock := 0.0
 
-func display(spectrum: PackedFloat32Array, identified: bool) -> void:
-	bins = spectrum
-	confirmed = identified
+func read_instruments(scan: Beacon, field: Cloud, seconds: float) -> void:
+	receiver = scan
+	cloud = field
+	clock = seconds
 	queue_redraw()
 
 func _draw() -> void:
-	var panel := Rect2(Vector2.ZERO, size)
-	draw_rect(panel, Color(0.025, 0.06, 0.12, 0.92))
-	var frame := panel.grow(-12.0)
-	var font := ThemeDB.fallback_font
-	draw_string(font, frame.position + Vector2(0, 14), "OPTICAL SPECTRUM", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, COLD)
-	var bottom := frame.end.y - 17.0
-	var graph_height := bottom - frame.position.y - 25.0
-	draw_line(Vector2(frame.position.x, bottom), Vector2(frame.end.x, bottom), COLD)
-	var step := frame.size.x / 48.0
-	for index in mini(bins.size(), 49):
-		var x := frame.position.x + index * step
-		var bar := clampf(bins[index] / 0.13, 0.0, 1.0) * graph_height
-		var expected_bin := index == 12 or index == 22
-		var color := LOCKED if expected_bin and confirmed else COLD
-		draw_line(Vector2(x, bottom), Vector2(x, bottom - bar), color, 3.0 if expected_bin else 1.0)
-	for peak in [12, 22]:
-		draw_string(font, Vector2(frame.position.x + peak * step - 12.0, bottom + 15.0),
-			"%d Hz" % (peak >> 1), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, COLD)
+	if receiver == null: return
+	zones.clear()
+	var top := roundf(size.y * 0.475 - H * 0.5)
+	_signal(Vector2(44, top))
+	_course(Vector2(size.x - W - 44, top))
+	_next(Vector2(size.x * 0.5, size.y - 72))
+
+func _pane(p: Vector2, label: String, step: String, color: Color) -> void:
+	plate(Rect2(p, Vector2(W, H)), Color(0.012, 0.041, 0.067, 0.915), 18)
+	line(p, p + Vector2(W, 0), Color(color, 0.67), 1.4)
+	line(p, p + Vector2(42, 0), color, 3)
+	ink(p + Vector2(21, 41), label, 22, MILK, bold)
+	ink(p + Vector2(W - 22, 39), step, 16, color, body if step.begins_with("航") else mono, 1)
+
+func _tab(p: Vector2, w: float, label: String, id: String, chosen: bool) -> void:
+	var r := Rect2(p, Vector2(w, 41))
+	var hover := region(id, r)
+	var col := AMBER if hover else (ICE if chosen else DIM)
+	draw_rect(r, Color(col, 0.17 if chosen else 0.047))
+	if chosen: line(p + Vector2(0, 41), p + Vector2(w, 41), col, 2.0)
+	ink(p + Vector2(w * 0.5, 28), label, 18, col, bold if chosen else body, 0.5)
+
+func _signal(p: Vector2) -> void:
+	var ok := receiver.confirmed
+	var locked := receiver.matches() == 1
+	var ready := not receiver.spectrum.is_empty()
+	var tint := SEA if ok else (WARN if ready and not locked else ICE)
+	_pane(p, "光源识别", "01   /   FFT", tint)
+	for i in 3:
+		_tab(p + Vector2(21 + 98 * i, 62), 92, "光源 " + "ABC"[i], "source%d" % i, i == receiver.target)
+	var b := p + Vector2(24, 227)
+	var w := 282.0
+	for i in 4:
+		line(b - Vector2(0, 29 * i), b + Vector2(w, -29 * i), Color(HAIR, 0.46))
+	for hz in [6, 11]:
+		var x: float = hz * w / 24.0
+		draw_rect(Rect2(b + Vector2(x - 7, -95), Vector2(14, 95)), Color(tint, 0.09))
+		ink(b + Vector2(x, 21), "%d Hz" % hz, 15, tint, digits, 0.5)
+	var bins := receiver.spectrum
+	if ready:
+		for i in 49:
+			var bar := clampf(bins[i] / 0.132, 0.0, 1.0) * 94.0
+			var col := (SEA if ok else AMBER) if i in [12, 22] else ICE
+			var at := b + Vector2(w * i / 48.0, 0)
+			line(at, at - Vector2(0, maxf(bar, 1.0)), col, 3.0)
+	else:
+		# Raw samples are shown before the first full FFT window is available.
+		var pts := receiver.waveform()
+		if pts.size() >= 2:
+			var wave := PackedVector2Array()
+			for i in pts.size():
+				wave.append(b + Vector2(i * w / 127.0, -46 - (pts[i] - 0.5) * 178.0))
+			draw_polyline(wave, ICE, 1.5, true)
+	var f := clampf(receiver.samples / float(Beacon.SIZE + Beacon.HOP), 0.0, 1.0)
+	line(p + Vector2(22, 273), p + Vector2(W - 22, 273), HAIR, 3)
+	line(p + Vector2(22, 273), p + Vector2(22 + (W - 44) * f, 273), tint, 3)
+	var result := "正在采样     %d%%" % roundi(f * 100)
+	if ok: result = "双峰匹配    ·    育苗船"
+	elif locked: result = "发现双峰    ·    正在复核"
+	elif ready: result = "未匹配    ·    请切换光源"
+	ink(p + Vector2(22, 309), result, 19, tint, bold)
+	ink(p + Vector2(22, 353), "切换光源", 17, DIM)
+	_small_key(p + Vector2(242, 346), "←", "prev")
+	_small_key(p + Vector2(287, 346), "→", "next")
+
+func _small_key(at: Vector2, name_key: String, id: String) -> void:
+	var hover := region(id, Rect2(at - Vector2(21, 20), Vector2(42, 40)))
+	keycap(at, name_key, AMBER if hover else MILK, 37)
+
+func _course(p: Vector2) -> void:
+	var tint := SEA if cloud.clear() else WARN
+	_pane(p, "污染监测", "航层  %02d" % (cloud.FLIGHT_LAYER + 1), tint)
+	for i in 2:
+		_tab(p + Vector2(21 + 147 * i, 62), 141, "直航" if i == 0 else "绕行", "path%d" % i, i == cloud.route)
+	var chart := Rect2(p + Vector2(21, 120), Vector2(288, 129))
+	draw_texture_rect(cloud.slice_texture, chart, false)
+	for i in 9:
+		var x := chart.position.x + i * 36
+		line(Vector2(x, chart.position.y), Vector2(x, chart.end.y), Color(ICE, 0.095))
+	for i in 5:
+		var y := chart.position.y + i * 32.25
+		line(Vector2(chart.position.x, y), Vector2(chart.end.x, y), Color(ICE, 0.095))
+	var track := PackedVector2Array()
+	for point: Vector2 in cloud.TRACKS[cloud.route]:
+		track.append(chart.position + Vector2(point.x, 1.0 - point.y) * chart.size)
+	draw_polyline(track, Color(INK, 0.94), 5.0, true)
+	draw_polyline(track, tint, 2.2, true)
+	for i in track.size():
+		draw_circle(track[i], 4.5, INK, true, -1, true)
+		draw_circle(track[i], 3.2, tint, true, -1, true)
+	var marker := fposmod(clock * 0.25, 1.0) * (track.size() - 1)
+	var a := floori(marker)
+	diamond(track[a].lerp(track[a + 1], marker - a), 5, MILK, true)
+	var bar := p + Vector2(22, 273)
+	line(bar, bar + Vector2(286, 0), HAIR, 3.0)
+	line(bar, bar + Vector2(286 * cloud.peak, 0), tint, 3.0)
+	var limit := bar + Vector2(286 * cloud.LIMIT, 0)
+	line(limit - Vector2(0, 6), limit + Vector2(0, 6), MILK, 1.6)
+	ink(p + Vector2(22, 309), "峰值 %.3f" % cloud.peak, 19, tint, bold)
+	ink(p + Vector2(W - 22, 309), "限值 %.2f" % cloud.LIMIT, 18, DIM, body, 1)
+	var away := cloud.layer != cloud.FLIGHT_LAYER
+	var status := "切面 %02d / 32" % (cloud.layer + 1)
+	if away: status += "   归位"
+	var hover := region("reset_layer", Rect2(p + Vector2(20, 327), Vector2(190, 40)))
+	ink(p + Vector2(22, 353), status, 17, AMBER if hover or away else DIM)
+	_small_key(p + Vector2(242, 346), "[", "shallower")
+	_small_key(p + Vector2(287, 346), "]", "deeper")
+
+func _next(at: Vector2) -> void:
+	var id := "transmit"
+	var key := "F"
+	var caption := "广播安全航线"
+	var tint := SEA
+	if not receiver.confirmed:
+		id = "next"
+		key = "← →"
+		caption = "寻找 6 Hz 和 11 Hz 双峰"
+		tint = ICE
+	elif not cloud.clear():
+		id = "route"
+		key = "↑ ↓"
+		caption = "污染超限，切换航线"
+		tint = AMBER
+	var r := Rect2(at - Vector2(191, 29), Vector2(382, 58))
+	plate(r, PANEL)
+	if region(id, r): tint = MILK
+	line(r.position, Vector2(r.end.x, r.position.y), tint, 1.5)
+	keycap(r.position + Vector2(49, 30), key, tint, 57)
+	ink(at + Vector2(34, 8), caption, 20, tint, bold, 0.5)

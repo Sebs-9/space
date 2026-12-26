@@ -3,6 +3,7 @@ shader_type sky;
 #include "res://shaders/space.gdshaderinc"
 
 uniform float sector = 0.0;
+uniform bool title_sky = false;
 uniform int ray_steps = 22;
 uniform sampler2D star_atlas : filter_linear_mipmap, repeat_enable;
 
@@ -59,5 +60,9 @@ void sky() {
 		radiance += mix(vec3(0.30, 0.55, 0.90), vec3(1.0, 0.57, 0.25), sector)
 			* (0.15 * pow(glare, 29.0) + 0.75 * pow(glare, 1400.0));
 		COLOR = radiance + stars * transmittance;
+		if (title_sky) {
+			vec3 sky_ink = radiance * vec3(0.14, 0.17, 0.21);
+			COLOR = sky_ink + stars * (0.72 + 0.48 * transmittance) + starfield(ray) * 0.64;
+		}
 	}
 }
