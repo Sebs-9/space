@@ -86,6 +86,6 @@ func advance(dt: float) -> void:
 	for i in scouts.size():
 		var scout := scouts[i]
 		var z := 45.0 + 18.0 * i
-		scout.position = Vector3((-0.040 + i * 0.43) * aspect * field * z, (0.042 + i * 0.04) * field * z + 0.42 * sin(clock * 0.27 + i), -z)
+		scout.position = Vector3((-0.005 + i * 0.416) * aspect * field * z, (0.082 + i * 0.16) * field * z + 0.42 * sin(clock * 0.27 + i), -z)
 		scout.rotation = Vector3(0.12, -0.71 + i * 1.3, -0.17 + i * 0.37)
 		scout.scale = Vector3.ONE * 0.65

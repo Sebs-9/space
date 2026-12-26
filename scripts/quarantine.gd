@@ -10,6 +10,8 @@ const FLIGHT_LAYER := 15
 var route := 0
 var layer := FLIGHT_LAYER
 var peak := 0.0
+var peak_at := Vector2.ZERO
+var _volume: ImageTexture3D
 var _grid := PackedFloat32Array()
 var slice_texture: ImageTexture
 
@@ -45,7 +47,10 @@ func update_map() -> void:
 	for segment in path.size() - 1:
 		for step in 65:
 			var xy: Vector2 = path[segment].lerp(path[segment + 1], step / 64.0)
-			peak = maxf(peak, sample(Vector3(xy.x, xy.y, float(FLIGHT_LAYER) / (SIZE - 1))))
+			var density := sample(Vector3(xy.x, xy.y, float(FLIGHT_LAYER) / (SIZE - 1)))
+			if density > peak:
+				peak_at = xy
+				peak = density
 	# Changing the observed slice must never change the navigation constraint.
 	var image := Image.create_empty(144, 65, false, Image.FORMAT_RGB8)
 	for y in image.get_height():
@@ -66,3 +71,14 @@ func clear() -> bool:
 
 func _index(x: int, y: int, z: int) -> int:
 	return (z * SIZE + y) * SIZE + x
+
+func volume() -> ImageTexture3D:
+	if _volume != null or DisplayServer.get_name() == "headless": return _volume
+	var stack: Array[Image] = []
+	for z in SIZE:
+		var layer_data := _grid.slice(z * SIZE * SIZE, (z + 1) * SIZE * SIZE)
+		stack.append(Image.create_from_data(SIZE, SIZE, false, Image.FORMAT_RF, layer_data.to_byte_array()))
+	_volume = ImageTexture3D.new()
+	var err := _volume.create(Image.FORMAT_RF, SIZE, SIZE, SIZE, false, stack)
+	if err != OK: push_error("Concentration grid: " + error_string(err))
+	return _volume

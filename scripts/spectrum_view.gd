@@ -2,21 +2,52 @@ extends "res://scripts/instrument.gd"
 
 const Beacon = preload("res://scripts/beacon_scan.gd")
 const Cloud = preload("res://scripts/quarantine.gd")
+const Chart = preload("res://scripts/route_volume.gd")
 const W := 330.0
 const H := 376.0
 var receiver: Beacon
 var cloud: Cloud
 var clock := 0.0
+var chart := Chart.new()
+var demo := false
+
+func _ready() -> void:
+	add_child(chart)
+	chart.hide()
+
+func toggle_chart() -> void:
+	chart.visible = not chart.visible
+	if chart.visible and cloud: chart.update_view(cloud)
+	queue_redraw()
 
 func read_instruments(scan: Beacon, field: Cloud, seconds: float) -> void:
 	receiver = scan
 	cloud = field
 	clock = seconds
+	if chart.visible:
+		chart.size = Vector2(minf(850, size.x - 764), minf(600, size.y - 344))
+		chart.position = (size - chart.size) * 0.5 - Vector2(0, 43)
+		chart.update_view(cloud)
 	queue_redraw()
 
 func _draw() -> void:
 	if receiver == null: return
 	zones.clear()
+	if chart.visible:
+		var tint := Color(0.005, 0.021, 0.041, 0.77)
+		var panel := PackedVector2Array([Vector2.ZERO, Vector2(size.x, 0), Vector2(size.x, 166), Vector2(0, 166)])
+		draw_polygon(panel, PackedColorArray([Color(tint, 0.0), Color(tint, 0.0), tint, tint]))
+		draw_rect(Rect2(0, 166, size.x, size.y - 332), tint)
+		draw_polygon(Transform2D(0, Vector2(0, size.y - 166)) * panel,
+			PackedColorArray([tint, tint, Color(tint, 0.0), Color(tint, 0.0)]))
+		var note := "拖动旋转    ·    亮框为切面，航线固定在第 %d 层" % (Cloud.FLIGHT_LAYER + 1)
+		ink(Vector2(size.x * 0.5, chart.position.y + chart.size.y + 6), note, 16, DIM, body, 0.5, true)
+	var button := Rect2(size.x - W - 44, size.y * 0.475 + H * 0.5 + 15, W, 51)
+	var c := AMBER if region("volume", button) else ICE
+	plate(button, PANEL)
+	keycap(button.position + Vector2(37, 25), "V", c)
+	ink(button.position + Vector2(70, 33), "返回黑洞观测" if chart.visible else "查看三维污染云", 18, c, bold)
+	chevron(button.end - Vector2(25, 26), -1 if chart.visible else 1, c)
 	var top := roundf(size.y * 0.475 - H * 0.5)
 	_signal(Vector2(44, top))
 	_course(Vector2(size.x - W - 44, top))
@@ -89,23 +120,23 @@ func _course(p: Vector2) -> void:
 	_pane(p, "污染监测", "航层  %02d" % (cloud.FLIGHT_LAYER + 1), tint)
 	for i in 2:
 		_tab(p + Vector2(21 + 147 * i, 62), 141, "直航" if i == 0 else "绕行", "path%d" % i, i == cloud.route)
-	var chart := Rect2(p + Vector2(21, 120), Vector2(288, 129))
-	draw_texture_rect(cloud.slice_texture, chart, false)
+	var slice_area := Rect2(p + Vector2(21, 120), Vector2(288, 129))
+	draw_texture_rect(cloud.slice_texture, slice_area, false)
 	for i in 9:
-		var x := chart.position.x + i * 36
-		line(Vector2(x, chart.position.y), Vector2(x, chart.end.y), Color(ICE, 0.095))
+		var x := slice_area.position.x + i * 36
+		line(Vector2(x, slice_area.position.y), Vector2(x, slice_area.end.y), Color(ICE, 0.095))
 	for i in 5:
-		var y := chart.position.y + i * 32.25
-		line(Vector2(chart.position.x, y), Vector2(chart.end.x, y), Color(ICE, 0.095))
+		var y := slice_area.position.y + i * 32.25
+		line(Vector2(slice_area.position.x, y), Vector2(slice_area.end.x, y), Color(ICE, 0.095))
 	var track := PackedVector2Array()
 	for point: Vector2 in cloud.TRACKS[cloud.route]:
-		track.append(chart.position + Vector2(point.x, 1.0 - point.y) * chart.size)
+		track.append(slice_area.position + Vector2(point.x, 1.0 - point.y) * slice_area.size)
 	draw_polyline(track, Color(INK, 0.94), 5.0, true)
 	draw_polyline(track, tint, 2.2, true)
 	for i in track.size():
 		draw_circle(track[i], 4.5, INK, true, -1, true)
 		draw_circle(track[i], 3.2, tint, true, -1, true)
-	var marker := fposmod(clock * 0.25, 1.0) * (track.size() - 1)
+	var marker := minf(fposmod(clock * 0.25, 1.0), 0.999999) * (track.size() - 1)
 	var a := floori(marker)
 	diamond(track[a].lerp(track[a + 1], marker - a), 5, MILK, true)
 	var bar := p + Vector2(22, 273)
@@ -138,6 +169,11 @@ func _next(at: Vector2) -> void:
 		key = "↑ ↓"
 		caption = "污染超限，切换航线"
 		tint = AMBER
+	if demo:
+		id = "take"
+		key = "Enter"
+		caption = "演示中，接手护航"
+		tint = ICE
 	var r := Rect2(at - Vector2(191, 29), Vector2(382, 58))
 	plate(r, PANEL)
 	if region(id, r): tint = MILK

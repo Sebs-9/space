@@ -142,8 +142,8 @@ func follow(flight: Node, dt: float) -> void:
 		_signal_time += dt
 		var lens: Node3D = flight.phenomena._lens
 		# The distant source follows the projected disk, not the screen center.
-		_search.position = lens.to_global(Vector3(28.5, 30.0, -3.0))
-		_search.material_override.set_shader_parameter("power", 0.08 + 5.3 * flash_pair(_signal_time))
+		_search.position = lens.to_global(Vector3(26.5, -31.5, -3.0))
+		_search.material_override.set_shader_parameter("power", 0.09 + 7.0 * flash_pair(_signal_time))
 	_last_lock = _search.visible
 	ship.visible = stage in [Chapter.ACCORD, Chapter.RETURNED] and flight.phenomena.mode == View.FLIGHT
 	if not ship.visible: return

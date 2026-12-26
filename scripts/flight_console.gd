@@ -4,9 +4,9 @@ const Orbit := preload("res://scripts/title_orbit.gd")
 const Veil := preload("res://shaders/veil.gdshader")
 enum Screen { FLIGHT, TITLE, PAUSE, MANUAL, LOG }
 const LABELS := {
-	"fly": "开始护航", "demo": "观看演示", "guide": "飞行手册", "quit": "退出游戏",
+	"fly": "开始护航", "lab": "航线实验", "demo": "观看演示", "guide": "飞行手册", "quit": "退出游戏",
 	"resume": "继续航行", "home": "返回标题", "retry": "重新出发", "close": "返回",
-	"free": "自由巡航"
+	"free": "自由巡航", "take": "接手护航"
 }
 const GUIDE := [
 	["飞行操纵", [
@@ -78,8 +78,11 @@ func open(page: Screen) -> void:
 	veil.visible = visible
 	veil.material.set_shader_parameter("cover", 0.87 if page == Screen.MANUAL else (0.35 if page == Screen.PAUSE else 0.0))
 	match page:
-		Screen.TITLE: actions = ["fly", "demo", "guide", "quit"]
-		Screen.PAUSE: actions = ["resume", "retry", "guide", "home", "quit"]
+		Screen.TITLE: actions = ["fly", "demo", "lab", "guide", "quit"]
+		Screen.PAUSE:
+			actions = ["resume", "retry", "guide", "home", "quit"]
+			if game._demo and game.chapter != game.Chapter.RETURNED:
+				actions.insert(1, "take")
 		Screen.LOG: actions = ["free", "retry", "home"]
 		Screen.MANUAL: actions = ["close"]
 		_: actions = []
@@ -87,9 +90,11 @@ func open(page: Screen) -> void:
 
 func _process(delta: float) -> void:
 	time += delta
+	if get_tree().paused: game._update_music(delta)
 	if screen == Screen.FLIGHT:
 		if allow_log and not debriefed and game.chapter == game.Chapter.RETURNED and game._chapter_clock > 8.15 and game.phenomena.mode == game.Phenomena.View.FLIGHT:
 			debriefed = true
+			if game._trace: print("FLIGHT debrief convoy=", game.nursery.ship.visible)
 			open(Screen.LOG)
 		return
 	if orbit != null and screen == Screen.TITLE:
@@ -98,7 +103,7 @@ func _process(delta: float) -> void:
 
 func _activate(id: String) -> void:
 	match id:
-		"fly", "demo", "wing":
+		"fly", "demo", "wing", "lab":
 			game._sky.set_shader_parameter("title_sky", false)
 			game._camera.make_current()
 			if orbit:
@@ -106,6 +111,7 @@ func _activate(id: String) -> void:
 				orbit = null
 			open(Screen.FLIGHT)
 			game.depart(id == "demo", id == "wing")
+			if id == "lab": game.begin_lab()
 		"guide":
 			previous = screen
 			_return_to = selected
@@ -116,6 +122,9 @@ func _activate(id: String) -> void:
 		"home", "retry":
 			get_tree().paused = false
 			game.new_run(id == "home")
+		"take":
+			game.take_control()
+			open(Screen.FLIGHT)
 		"resume", "free":
 			if id == "free":
 				game._demo = false
@@ -150,9 +159,11 @@ func _input(event: InputEvent) -> void:
 				Screen.TITLE: selected = actions.size() - 1
 		elif screen == Screen.TITLE and k == KEY_G:
 			_activate("wing")
+		elif screen == Screen.TITLE and k == KEY_V:
+			_activate("lab")
 		elif screen == Screen.TITLE and k == KEY_D:
 			_activate("demo")
-		elif screen == Screen.PAUSE and k == KEY_R:
+		elif screen in [Screen.LOG, Screen.PAUSE] and k == KEY_R:
 			_activate("retry")
 		elif k in [KEY_DOWN, KEY_S, KEY_TAB, KEY_UP, KEY_W]:
 			var direction := -1 if k in [KEY_UP, KEY_W] or (event.shift_pressed and k == KEY_TAB) else 1
@@ -190,7 +201,7 @@ func _draw() -> void:
 		Screen.PAUSE:
 			letterspace(Vector2(x, y - 84), "ON STANDBY", 18, 4.5, AMBER)
 			ink(Vector2(x - 3, y), "航行暂停", 66, MILK, bold)
-			ink(Vector2(x, y + 48), "演示模式" if game._demo else "手动护航", 21, DIM)
+			ink(Vector2(x, y + 48), "演示模式" if game._demo else ("航线实验" if game._from_lab and game.chapter == game.Chapter.FIND_ROUTE else "手动护航"), 21, DIM)
 		Screen.LOG:
 			letterspace(Vector2(x, y - 84), "CONVOY SAFE", 18, 4.5, SEA)
 			ink(Vector2(x - 3, y), "全员归航", 68, MILK, bold)
@@ -198,7 +209,7 @@ func _draw() -> void:
 			ink(Vector2(x, y + 96), "识别频率    6 Hz  /  11 Hz", 19, ICE)
 			ink(Vector2(x, y + 130), "航线峰值    %.3f    /    限值 %.2f" % [game.quarantine.peak, game.quarantine.LIMIT], 19, ICE)
 	var start := y + (182.0 if screen == Screen.LOG else 132.0)
-	var row := 64.0 if screen == Screen.PAUSE else 71.0
+	var row := 61.0 if actions.size() == 6 else (66.0 if actions.size() > 4 else 71.0)
 	for i in actions.size():
 		var id: String = actions[i]
 		var point := Vector2(x, start + i * row)
@@ -215,7 +226,7 @@ func _draw() -> void:
 			line(point + Vector2(2, 56), point + Vector2(324, 56), HAIR)
 		ink(point + Vector2(24, 36), LABELS[id], 22, INK if chosen else MILK, bold if chosen else body)
 		if not chosen:
-			var hint: String = {"demo": "D", "guide": "F1", "resume": "ESC", "retry": "R"}.get(id, "")
+			var hint: String = {"demo": "D", "lab": "V", "guide": "F1", "resume": "ESC", "retry": "R"}.get(id, "")
 			ink(point + Vector2(299, 35), hint, 16, DIM, digits, 1)
 	var by := size.y - 49
 	ink(Vector2(x, by), "↑ ↓   选择          Enter   确认", 17, DIM)
@@ -247,4 +258,4 @@ func _draw_guide() -> void:
 	var close := Rect2(x, base + 641, 172, 51)
 	plate(close, Color("#ffd2a6") if region("close", close) else AMBER)
 	ink(close.position + Vector2(19, 33), "Esc    返回", 19, INK, bold)
-	ink(Vector2(size.x - x, close.position.y + 33), "切面只改变观测高度，航线始终按第 16 层判定。", 17, DIM, body, 1)
+	ink(Vector2(size.x - x, close.position.y + 33), "按 V 打开三维污染云，拖动旋转。航线始终按第 16 层判定。", 17, DIM, body, 1)

@@ -15,7 +15,7 @@ const PREVIEW := ["", "光粒打击", "二向箔降维", "黑洞透镜"]
 const BUTTONS := {
 	"guide": KEY_F1, "pause": KEY_ESCAPE, "pilot": KEY_G, "jump": KEY_E, "skip": KEY_BACKSPACE,
 	"next": KEY_RIGHT, "prev": KEY_LEFT, "route": KEY_UP, "shallower": KEY_BRACKETLEFT,
-	"deeper": KEY_BRACKETRIGHT, "transmit": KEY_F, "again": KEY_R,
+	"deeper": KEY_BRACKETRIGHT, "transmit": KEY_F, "again": KEY_R, "volume": KEY_V,
 }
 var _container := Ink.new()
 var _spectrum := Scope.new()
@@ -57,15 +57,22 @@ func refresh(flight: Node, available: bool, dt: float) -> void:
 	_container.queue_redraw()
 	_spectrum.visible = flight.chapter == Chapter.FIND_ROUTE
 	if _spectrum.visible:
+		_spectrum.demo = flight._demo
 		_spectrum.read_instruments(flight.scan, flight.quarantine, flight.phenomena.elapsed)
 
 func _input(event: InputEvent) -> void:
 	if not _game or not _container.is_visible_in_tree(): return
+	if event is InputEventMouse and _spectrum.chart.is_visible_in_tree() and _spectrum.chart.pointer(event):
+		get_viewport().set_input_as_handled()
+		return
 	if not (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed): return
 	var id := _spectrum.hit(event.position) if _spectrum.visible else ""
 	if id.is_empty(): id = _container.hit(event.position)
 	if id.is_empty(): return
 	get_viewport().set_input_as_handled()
+	if _game._demo and id not in ["guide", "pause", "skip"]:
+		_game.take_control()
+		if id == "take": return
 	if id.begins_with("source"):
 		_game.scan.select(int(id.right(1)))
 	elif id.begins_with("path"):
@@ -104,15 +111,13 @@ func _paint() -> void:
 				var p := Vector2(105 + i * 23, 108)
 				d.line(p, p + Vector2(18, 0), AMBER if i == stage else (ICE if i < stage else Ink.HAIR), 2)
 		_help(s.x)
-	if _spectrum.visible:
-		pass
-	elif view == View.FLIGHT:
+	if view == View.FLIGHT:
 		if stage != Chapter.RETURNED:
 			_objective(s)
 		if not _instrument:
 			_telemetry(s)
 		_navigation(s)
-	else:
+	elif not _spectrum.visible:
 		var verb := "退出预览" if preview else "跳过镜头"
 		_action(Vector2(s.x * 0.5, s.y - 60), "skip", "退格", verb, DIM, false)
 	if debug_open:
@@ -137,7 +142,7 @@ func _crossing(s: Vector2) -> void:
 	var d := _container
 	var f: float = _game.transit.progress
 	var x := s.x * 0.5
-	var y := s.y - 57
+	var y := 72.0
 	d.ink(Vector2(x, y - 14), "穿越虫洞     %02d%%" % roundi(100.0 * f), 18, MILK, d.bold, 0.5, true)
 	d.line(Vector2(x - 107, y), Vector2(x + 107, y), Ink.HAIR, 2.0)
 	d.line(Vector2(x - 107, y), Vector2(x - 107 + 214 * f, y), ICE, 2.0)
@@ -145,7 +150,7 @@ func _crossing(s: Vector2) -> void:
 func _navigation(s: Vector2) -> void:
 	var center := Vector2(s.x * 0.5, s.y * (0.735 if _instrument else 1.0) - (0.0 if _instrument else 72.0))
 	if _game.chapter == Chapter.RETURNED:
-		if _game._chapter_clock > 7.7:
+		if _game._console and _game._console.debriefed:
 			_action(center, "again", "R", "再次护航", ICE, false)
 		return
 	if _game._demo: return
