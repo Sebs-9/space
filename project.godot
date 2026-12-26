@@ -2,6 +2,10 @@ config_version=5
 
 [application]
 config/name="Starfleet Drift"
+config/version="5.2"
+boot_splash/bg_color=Color(0.012, 0.027, 0.055, 1)
+boot_splash/image="res://assets/icon.png"
+boot_splash/fullsize=false
 config/icon="res://assets/icon.png"
 config/features=PackedStringArray("4.6", "GL Compatibility")
 run/main_scene="res://launch.tscn"
